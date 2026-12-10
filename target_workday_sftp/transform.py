@@ -137,11 +137,15 @@ def _line_memo(row: Mapping[str, Any], config: Mapping[str, Any]) -> str:
     return f"{jememo} | {ptype}"
 
 
-def _worktag_cost_center_reference_id(row: Mapping[str, Any], config: Mapping[str, Any]) -> str:
-    """``Worktag_Cost_Center_Reference_ID``: ``MarketID Finance`` + ``_600`` when present, else ``LineCompanyReferenceID`` from config."""
-    market = _blank_str(row.get("MarketID Finance", ""))
-    if market:
-        return f"{market}_600"
+def _worktag_cost_center_reference_id(
+    line_company: str,
+    sales_item_id: str,
+    config: Mapping[str, Any],
+) -> str:
+    """``Worktag_Cost_Center_Reference_ID``: ``LineCompanyReferenceID`` + ``_600`` for Nominations else ``_400``; falls back to config ``LineCompanyReferenceID`` when blank."""
+    if line_company:
+        suffix = "_600" if sales_item_id == "Nominations" else "_400"
+        return f"{line_company}{suffix}"
     return _str_from_config(config, "LineCompanyReferenceID")
 
 
@@ -224,7 +228,6 @@ def transform_row(
     debit = amount_str if et_raw == "debit" else ""
     credit = amount_str if et_raw == "credit" else ""
 
-    worktag_cost_center_reference_id = _worktag_cost_center_reference_id(row, config)
     account_number = _blank_str(row.get("Account Number", ""))
     cur = _blank_str(row.get("Currency", ""))
     line_memo = _line_memo(row, config)
@@ -246,8 +249,6 @@ def transform_row(
     out["LineCurrency"] = cur
     out["LedgerDebitAmount"] = debit
     out["LedgerCreditAmount"] = credit
-    
-    out["Worktag_Cost_Center_Reference_ID"] = worktag_cost_center_reference_id
 
     if account_number not in ("1170", "1180"):
         spend_from_map = _spend_category_for_account(account_number, config)
@@ -256,6 +257,17 @@ def transform_row(
         else:
             out["Worktag_Revenue_Category_ID"] = _blank_str(row.get("Worktag Revenue Category ID", ""))
             out["Worktag_Sales_Item_ID"] = _blank_str(row.get("Worktag Sales Item ID", ""))
+
+    # Ledger 1005 is always booked to CIRC / CIRC_400; otherwise derive cost center from Worktag_Sales_Item_ID.
+    if account_number == "1005":
+        out["LineCompanyReferenceID"] = "CIRC"
+        out["Worktag_Cost_Center_Reference_ID"] = "CIRC_400"
+    else:
+        out["Worktag_Cost_Center_Reference_ID"] = _worktag_cost_center_reference_id(
+            out["LineCompanyReferenceID"],
+            out["Worktag_Sales_Item_ID"],
+            config,
+        )
 
     return out
 

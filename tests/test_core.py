@@ -133,13 +133,20 @@ def test_normalize_target_config_is_flatten_alias() -> None:
     assert normalize_target_config(raw) == flatten_config(raw)
 
 
-def test_market_id_finance_line_company_raw_and_cost_center_suffix_600(tmp_path) -> None:
-    """LineCompanyReferenceID is raw MarketID Finance; Worktag_Cost_Center_Reference_ID gets _600 suffix."""
+def test_market_id_finance_line_company_raw_and_cost_center_suffix(tmp_path) -> None:
+    """LineCompanyReferenceID is raw MarketID Finance; cost center uses _600 for Nominations, else _400."""
+    header = (
+        "Transaction Date,Journal Entry Id,Account Number,Account Name,Amount,"
+        "Posting Type,Currency,ProductType,Product Code,MarketID Finance,Customer Name,Description,"
+        "Worktag Sales Item ID\n"
+    )
     jroot = _write_input_workspace(
         tmp_path,
         "mid",
-        _JOURNAL_CSV_HEADER
-        + "2025-09-01,je,10000,AR,200,Credit,USD,,,ACME,,memo\n",
+        header
+        + "2025-09-01,je1,10000,AR,200,Credit,USD,,,ACME,,memo,\n"
+        + "2025-09-01,je2,10000,AR,200,Credit,USD,,,ACME,,memo,Nominations\n"
+        + "2025-09-01,je3,10000,AR,200,Credit,USD,,,ACME,,memo,OtherItem\n",
     )
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -153,7 +160,44 @@ def test_market_id_finance_line_company_raw_and_cost_center_suffix_600(tmp_path)
     with out_path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows[0]["LineCompanyReferenceID"] == "ACME"
-    assert rows[0]["Worktag_Cost_Center_Reference_ID"] == "ACME_600"
+    assert rows[0]["Worktag_Cost_Center_Reference_ID"] == "ACME_400"
+    assert rows[1]["LineCompanyReferenceID"] == "ACME"
+    assert rows[1]["Worktag_Cost_Center_Reference_ID"] == "ACME_600"
+    assert rows[2]["LineCompanyReferenceID"] == "ACME"
+    assert rows[2]["Worktag_Cost_Center_Reference_ID"] == "ACME_400"
+
+
+def test_ledger_1005_overrides_line_company_and_cost_center(tmp_path) -> None:
+    """Account 1005 always uses CIRC / CIRC_400, even when Worktag_Sales_Item_ID is Nominations."""
+    header = (
+        "Transaction Date,Journal Entry Id,Account Number,Account Name,Amount,"
+        "Posting Type,Currency,ProductType,Product Code,MarketID Finance,Customer Name,Description,"
+        "Worktag Sales Item ID\n"
+    )
+    jroot = _write_input_workspace(
+        tmp_path,
+        "acct1005",
+        header
+        + "2025-09-01,je1,1005,AR,200,Credit,USD,,,SANANT,,memo,Nominations\n"
+        + "2025-09-01,je2,10000,AR,100,Debit,USD,,,SANANT,,memo,\n",
+    )
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    config = {
+        "input_path": str(jroot),
+        "transform_output_dir": str(out_dir),
+        **_WORKDAY_JOURNAL_FLAGS,
+    }
+    out_path = transform_journal_summary(config)
+    with out_path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["LedgerAccountReferenceID"] == "1005"
+    assert rows[0]["LineCompanyReferenceID"] == "CIRC"
+    assert rows[0]["Worktag_Cost_Center_Reference_ID"] == "CIRC_400"
+    # Other accounts keep the MarketID-based mapping (_400 when not Nominations).
+    assert rows[1]["LedgerAccountReferenceID"] == "10000"
+    assert rows[1]["LineCompanyReferenceID"] == "SANANT"
+    assert rows[1]["Worktag_Cost_Center_Reference_ID"] == "SANANT_400"
 
 
 def test_blank_row_cells_output_empty_row_fields(tmp_path) -> None:
